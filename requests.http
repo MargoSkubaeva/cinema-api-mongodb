@@ -1,0 +1,305 @@
+
+@baseUrl = http://localhost:3000
+@missingId = 00000000-0000-4000-8000-000000000000
+
+### 1. Create film — 201
+# @name createFilm
+POST {{baseUrl}}/films
+Content-Type: application/json
+
+{
+  "title": "Interstellar",
+  "durationMinutes": 169,
+  "releaseYear": 2014
+}
+
+###
+@filmId = {{createFilm.response.body.$.id}}
+
+### 2. Get all films — 200
+GET {{baseUrl}}/films
+
+### 3. Get film by ID — 200
+GET {{baseUrl}}/films/{{filmId}}
+
+### 4. Update film — 200
+PATCH {{baseUrl}}/films/{{filmId}}
+Content-Type: application/json
+
+{
+  "title": "Interstellar Updated"
+}
+
+### 5. Invalid film — 400
+POST {{baseUrl}}/films
+Content-Type: application/json
+
+{
+  "title": "",
+  "durationMinutes": -10,
+  "releaseYear": "wrong"
+}
+
+### 6. Missing film — 404
+GET {{baseUrl}}/films/{{missingId}}
+
+### 7. Create hall — 201
+# @name createHall
+POST {{baseUrl}}/halls
+Content-Type: application/json
+
+{
+  "name": "Main Hall",
+  "rows": 3,
+  "seatsPerRow": 5
+}
+
+###
+@hallId = {{createHall.response.body.$.id}}
+
+### 8. Get all halls — 200
+GET {{baseUrl}}/halls
+
+### 9. Get hall with seats — 200
+GET {{baseUrl}}/halls/{{hallId}}
+
+### 10. Duplicate hall name — 409
+POST {{baseUrl}}/halls
+Content-Type: application/json
+
+{
+  "name": "Main Hall",
+  "rows": 2,
+  "seatsPerRow": 4
+}
+
+### 11. Invalid hall — 400
+POST {{baseUrl}}/halls
+Content-Type: application/json
+
+{
+  "name": "Invalid Hall",
+  "rows": 0,
+  "seatsPerRow": -1
+}
+
+### 12. Missing hall — 404
+GET {{baseUrl}}/halls/{{missingId}}
+
+### 13. Create showing — 201
+# @name createShowing
+POST {{baseUrl}}/showings
+Content-Type: application/json
+
+{
+  "filmId": "{{filmId}}",
+  "hallId": "{{hallId}}",
+  "startsAt": "2027-12-20T18:00:00Z",
+  "price": 12500
+}
+
+###
+@showingId = {{createShowing.response.body.$.id}}
+
+### 14. Get all showings — 200
+GET {{baseUrl}}/showings
+
+### 15. Filter showings by film — 200
+GET {{baseUrl}}/showings?filmId={{filmId}}
+
+### 16. Filter showings by date — 200
+GET {{baseUrl}}/showings?date=2027-12-20
+
+### 17. Get showing by ID — 200
+GET {{baseUrl}}/showings/{{showingId}}
+
+### 18. Invalid showing date — 400
+POST {{baseUrl}}/showings
+Content-Type: application/json
+
+{
+  "filmId": "{{filmId}}",
+  "hallId": "{{hallId}}",
+  "startsAt": "2020-01-01T18:00:00Z",
+  "price": 12500
+}
+
+### 19. Invalid showing price — 400
+POST {{baseUrl}}/showings
+Content-Type: application/json
+
+{
+  "filmId": "{{filmId}}",
+  "hallId": "{{hallId}}",
+  "startsAt": "2027-12-20T18:00:00Z",
+  "price": -100
+}
+
+### 20. Missing film in showing — 400
+POST {{baseUrl}}/showings
+Content-Type: application/json
+
+{
+  "filmId": "{{missingId}}",
+  "hallId": "{{hallId}}",
+  "startsAt": "2027-12-20T18:00:00Z",
+  "price": 12500
+}
+
+### 21. Invalid date filter — 400
+GET {{baseUrl}}/showings?date=2027-02-30
+
+### 22. Missing showing — 404
+GET {{baseUrl}}/showings/{{missingId}}
+
+### 23. Get available seats — 200
+GET {{baseUrl}}/showings/{{showingId}}/seats
+
+### 24. Create booking — 201
+# @name createBooking
+POST {{baseUrl}}/showings/{{showingId}}/bookings
+Content-Type: application/json
+
+{
+  "seats": [
+    {
+      "row": 1,
+      "seat": 1
+    },
+    {
+      "row": 1,
+      "seat": 2
+    }
+  ]
+}
+
+###
+@bookingId = {{createBooking.response.body.$.id}}
+
+### 25. Get all bookings — 200
+GET {{baseUrl}}/bookings
+
+### 26. Get bookings for showing — 200
+GET {{baseUrl}}/showings/{{showingId}}/bookings
+
+### 27. Check booked seats — 200
+GET {{baseUrl}}/showings/{{showingId}}/seats
+
+### 28. Book occupied seat — 409
+POST {{baseUrl}}/showings/{{showingId}}/bookings
+Content-Type: application/json
+
+{
+  "seats": [
+    {
+      "row": 1,
+      "seat": 1
+    }
+  ]
+}
+
+### 29. Empty seats array — 400
+POST {{baseUrl}}/showings/{{showingId}}/bookings
+Content-Type: application/json
+
+{
+  "seats": []
+}
+
+### 30. Duplicate seats — 400
+POST {{baseUrl}}/showings/{{showingId}}/bookings
+Content-Type: application/json
+
+{
+  "seats": [
+    {
+      "row": 2,
+      "seat": 1
+    },
+    {
+      "row": 2,
+      "seat": 1
+    }
+  ]
+}
+
+### 31. Seat outside hall — 400
+POST {{baseUrl}}/showings/{{showingId}}/bookings
+Content-Type: application/json
+
+{
+  "seats": [
+    {
+      "row": 99,
+      "seat": 99
+    }
+  ]
+}
+
+### 32. Missing showing when booking — 404
+POST {{baseUrl}}/showings/{{missingId}}/bookings
+Content-Type: application/json
+
+{
+  "seats": [
+    {
+      "row": 1,
+      "seat": 1
+    }
+  ]
+}
+
+### 33. Delete film used by showing — 409
+DELETE {{baseUrl}}/films/{{filmId}}
+
+### 34. Delete hall used by showing — 409
+DELETE {{baseUrl}}/halls/{{hallId}}
+
+### 35. Cancel booking — 204
+DELETE {{baseUrl}}/bookings/{{bookingId}}
+
+### 36. Check freed seats — 200
+GET {{baseUrl}}/showings/{{showingId}}/seats
+
+### 37. Delete missing booking — 404
+DELETE {{baseUrl}}/bookings/{{missingId}}
+
+### 38. Delete missing film — 404
+DELETE {{baseUrl}}/films/{{missingId}}
+
+### 39. Delete missing hall — 404
+DELETE {{baseUrl}}/halls/{{missingId}}
+
+### 40. Create independent film — 201
+# @name createExtraFilm
+POST {{baseUrl}}/films
+Content-Type: application/json
+
+{
+  "title": "Inception",
+  "durationMinutes": 148,
+  "releaseYear": 2010
+}
+
+###
+@extraFilmId = {{createExtraFilm.response.body.$.id}}
+
+### 41. Delete independent film — 204
+DELETE {{baseUrl}}/films/{{extraFilmId}}
+
+### 42. Create independent hall — 201
+# @name createExtraHall
+POST {{baseUrl}}/halls
+Content-Type: application/json
+
+{
+  "name": "Small Hall",
+  "rows": 2,
+  "seatsPerRow": 3
+}
+
+###
+@extraHallId = {{createExtraHall.response.body.$.id}}
+
+### 43. Delete independent hall — 204
+DELETE {{baseUrl}}/halls/{{extraHallId}}
