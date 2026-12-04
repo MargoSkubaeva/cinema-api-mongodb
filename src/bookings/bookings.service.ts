@@ -5,12 +5,28 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
+import {
+  InjectDataSource,
+  InjectRepository,
+} from '@nestjs/typeorm';
+import {
+  DataSource,
+  Repository,
+  QueryFailedError,
+} from 'typeorm';
+import { isUUID } from 'class-validator';
+
 import { ShowingsService } from '../showings/showings.service';
 import { HallsService } from '../halls/halls.service';
-import { CreateBookingDto, SeatDto } from './dto/create-booking.dto';
+import { Showing } from '../showings/entities/showing.entity';
+import { Booking } from './entities/booking.entity';
+import { BookingSeat } from './entities/booking-seat.entity';
+import {
+  CreateBookingDto,
+  SeatDto,
+} from './dto/create-booking.dto';
 
-export interface Booking {
+export interface BookingResponse {
   id: string;
   showingId: string;
   seats: SeatDto[];
@@ -19,77 +35,162 @@ export interface Booking {
 
 @Injectable()
 export class BookingsService {
-  private readonly bookings: Booking[] = [];
-
   constructor(
+    @InjectDataSource()
+    private readonly dataSource: DataSource,
+
+    @InjectRepository(Booking)
+    private readonly bookingsRepository: Repository<Booking>,
+
+    @InjectRepository(BookingSeat)
+    private readonly bookingSeatsRepository: Repository<BookingSeat>,
+
     private readonly showingsService: ShowingsService,
     private readonly hallsService: HallsService,
   ) {}
 
-  create(showingId: string, dto: CreateBookingDto): Booking {
-    const showing = this.showingsService.findOne(showingId);
-    const hall = this.hallsService.findOne(showing.hallId);
+  async create(
+    showingId: string,
+    dto: CreateBookingDto,
+  ): Promise<BookingResponse> {
+    if (!isUUID(showingId)) {
+      throw new NotFoundException(
+        `Showing with ID ${showingId} not found`,
+      );
+    }
 
-    const requestedSeats = dto.seats;
+    try {
+      return await this.dataSource.transaction(
+        async (manager) => {
+          const showing = await manager.findOne(Showing, {
+            where: { id: showingId },
+            relations: {
+              hall: true,
+            },
+          });
 
-    for (const seat of requestedSeats) {
+          if (!showing) {
+            throw new NotFoundException(
+              `Showing with ID ${showingId} not found`,
+            );
+          }
+
+          const hall = showing.hall;
+          const requestedSeats = dto.seats;
+
+          for (const seat of requestedSeats) {
+            if (
+              seat.row < 1 ||
+              seat.seat < 1 ||
+              seat.row > hall.rows ||
+              seat.seat > hall.seatsPerRow
+            ) {
+              throw new BadRequestException(
+                `Seat row ${seat.row}, seat ${seat.seat} does not exist`,
+              );
+            }
+          }
+
+          const totalPrice =
+            showing.price * requestedSeats.length;
+
+          const booking = manager.create(Booking, {
+            showingId,
+            totalPrice,
+          });
+
+          const savedBooking = await manager.save(
+            Booking,
+            booking,
+          );
+
+          const bookingSeats = requestedSeats.map((seat) =>
+            manager.create(BookingSeat, {
+              bookingId: savedBooking.id,
+              showingId,
+              row: seat.row,
+              seat: seat.seat,
+            }),
+          );
+
+          await manager.insert(BookingSeat, bookingSeats);
+
+          return {
+            id: savedBooking.id,
+            showingId: savedBooking.showingId,
+            seats: requestedSeats.map((seat) => ({
+              row: seat.row,
+              seat: seat.seat,
+            })),
+            totalPrice: savedBooking.totalPrice,
+          };
+        },
+      );
+    } catch (error) {
       if (
-        seat.row > hall.rows ||
-        seat.seat > hall.seatsPerRow
+        error instanceof QueryFailedError &&
+        error.driverError?.code === '23505'
       ) {
-        throw new BadRequestException(
-          `Seat row ${seat.row}, seat ${seat.seat} does not exist`,
-        );
-      }
-    }
-
-    const existingBookings = this.findByShowing(showingId);
-
-    const occupiedSeats = new Set(
-      existingBookings.flatMap((booking) =>
-        booking.seats.map((seat) => `${seat.row}-${seat.seat}`),
-      ),
-    );
-
-    for (const seat of requestedSeats) {
-      if (occupiedSeats.has(`${seat.row}-${seat.seat}`)) {
         throw new ConflictException(
-          `Seat row ${seat.row}, seat ${seat.seat} is already booked`,
+          'One or more requested seats are already booked',
         );
       }
+
+      throw error;
     }
-
-    const booking: Booking = {
-      id: randomUUID(),
-      showingId,
-      seats: requestedSeats.map((seat) => ({ ...seat })),
-      totalPrice: showing.price * requestedSeats.length,
-    };
-
-    this.bookings.push(booking);
-
-    return booking;
   }
 
-  findAll(): Booking[] {
-    return this.bookings;
-  }
+  async findAll(): Promise<BookingResponse[]> {
+    const bookings = await this.bookingsRepository.find({
+      relations: {
+        seats: true,
+      },
+      order: {
+        createdAt: 'ASC',
+        id: 'ASC',
+      },
+    });
 
-  findByShowing(showingId: string): Booking[] {
-    this.showingsService.findOne(showingId);
-
-    return this.bookings.filter(
-      (booking) => booking.showingId === showingId,
+    return bookings.map((booking) =>
+      this.toResponse(booking),
     );
   }
 
-  getShowingSeats(showingId: string) {
-    const showing = this.showingsService.findOne(showingId);
-    const hall = this.hallsService.findOne(showing.hallId);
+  async findByShowing(
+    showingId: string,
+  ): Promise<BookingResponse[]> {
+    await this.showingsService.findOne(showingId);
+
+    const bookings = await this.bookingsRepository.find({
+      where: { showingId },
+      relations: {
+        seats: true,
+      },
+      order: {
+        createdAt: 'ASC',
+        id: 'ASC',
+      },
+    });
+
+    return bookings.map((booking) =>
+      this.toResponse(booking),
+    );
+  }
+
+  async getShowingSeats(showingId: string) {
+    const showing =
+      await this.showingsService.findOne(showingId);
+
+    const hall = showing.hall;
+
+    const bookedSeats =
+      await this.bookingSeatsRepository.find({
+        where: { showingId },
+      });
 
     const occupied = new Set(
-      this.findByShowing(showingId).flatMap((booking) =>
-        booking.seats.map((seat) => `${seat.row}-${seat.seat}`),
+      bookedSeats.map(
+        (seat) => `${seat.row}-${seat.seat}`,
       ),
     );
 
@@ -99,15 +200,31 @@ export class BookingsService {
     }));
   }
 
-  remove(id: string): void {
-    const index = this.bookings.findIndex(
-      (booking) => booking.id === id,
-    );
-
-    if (index === -1) {
-      throw new NotFoundException(`Booking with ID ${id} not found`);
+  async remove(id: string): Promise<void> {
+    if (!isUUID(id)) {
+      throw new NotFoundException(
+        `Booking with ID ${id} not found`,
+      );
     }
 
-    this.bookings.splice(index, 1);
+    const result = await this.bookingsRepository.delete(id);
+
+    if (!result.affected) {
+      throw new NotFoundException(
+        `Booking with ID ${id} not found`,
+      );
+    }
+  }
+
+  private toResponse(booking: Booking): BookingResponse {
+    return {
+      id: booking.id,
+      showingId: booking.showingId,
+      seats: booking.seats.map((seat) => ({
+        row: seat.row,
+        seat: seat.seat,
+      })),
+      totalPrice: booking.totalPrice,
+    };
   }
 }

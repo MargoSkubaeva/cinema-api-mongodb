@@ -4,53 +4,51 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
-import { CreateHallDto } from './dto/create-hall.dto';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository, QueryFailedError } from 'typeorm';
+import { isUUID } from 'class-validator';
 
-export interface Hall {
-  id: string;
-  name: string;
-  rows: number;
-  seatsPerRow: number;
-}
+import { Hall } from './entities/hall.entity';
+import { CreateHallDto } from './dto/create-hall.dto';
 
 @Injectable()
 export class HallsService {
-  private readonly halls: Hall[] = [];
+  constructor(
+    @InjectRepository(Hall)
+    private readonly hallsRepository: Repository<Hall>,
+  ) {}
 
-  private isReferenced: (id: string) => boolean = () => false;
+  async create(dto: CreateHallDto): Promise<Hall> {
+    const hall = this.hallsRepository.create(dto);
 
-  setReferenceChecker(checker: (id: string) => boolean): void {
-    this.isReferenced = checker;
+    try {
+      return await this.hallsRepository.save(hall);
+    } catch (error) {
+      if (
+        error instanceof QueryFailedError &&
+        error.driverError?.code === '23505'
+      ) {
+        throw new ConflictException(
+          'Hall with this name already exists',
+        );
+      }
+
+      throw error;
+    }
   }
 
-  create(dto: CreateHallDto): Hall {
-    const exists = this.halls.some(
-      (hall) => hall.name === dto.name,
-    );
+  async findAll(): Promise<Hall[]> {
+    return this.hallsRepository.find();
+  }
 
-    if (exists) {
-      throw new ConflictException(
-        'Hall with this name already exists',
+  async findOne(id: string): Promise<Hall> {
+    if (!isUUID(id)) {
+      throw new NotFoundException(
+        `Hall with ID ${id} not found`,
       );
     }
 
-    const hall: Hall = {
-      id: randomUUID(),
-      ...dto,
-    };
-
-    this.halls.push(hall);
-
-    return hall;
-  }
-
-  findAll(): Hall[] {
-    return this.halls;
-  }
-
-  findOne(id: string): Hall {
-    const hall = this.halls.find((hall) => hall.id === id);
+    const hall = await this.hallsRepository.findOneBy({ id });
 
     if (!hall) {
       throw new NotFoundException(
@@ -61,7 +59,7 @@ export class HallsService {
     return hall;
   }
 
-  getSeats(hall: Hall) {
+  getSeats(hall: Hall): { row: number; seat: number }[] {
     const seats: { row: number; seat: number }[] = [];
 
     for (let row = 1; row <= hall.rows; row++) {
@@ -73,9 +71,8 @@ export class HallsService {
     return seats;
   }
 
-    
-  findOneWithSeats(id: string) {
-    const hall = this.findOne(id);
+  async findOneWithSeats(id: string) {
+    const hall = await this.findOne(id);
 
     return {
       ...hall,
@@ -83,23 +80,28 @@ export class HallsService {
     };
   }
 
-  remove(id: string): void {
-    const index = this.halls.findIndex(
-      (hall) => hall.id === id,
-    );
+  async remove(id: string): Promise<void> {
+    await this.findOne(id);
 
-    if (index === -1) {
-      throw new NotFoundException(
-        `Hall with ID ${id} not found`,
-      );
+    try {
+      const result = await this.hallsRepository.delete(id);
+
+      if (result.affected === 0) {
+        throw new NotFoundException(
+          `Hall with ID ${id} not found`,
+        );
+      }
+    } catch (error) {
+      if (
+        error instanceof QueryFailedError &&
+        error.driverError?.code === '23503'
+      ) {
+        throw new ConflictException(
+          'Hall is used by a showing',
+        );
+      }
+
+      throw error;
     }
-
-    if (this.isReferenced(id)) {
-      throw new ConflictException(
-        'Hall is used by a showing',
-      );
-    }
-
-    this.halls.splice(index, 1);
   }
 }

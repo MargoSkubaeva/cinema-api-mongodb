@@ -19,6 +19,7 @@ import {
   ApiOkResponse,
   ApiTags,
 } from '@nestjs/swagger';
+
 import { FilmsService } from './films.service';
 import { CreateFilmDto } from './dto/create-film.dto';
 import { UpdateFilmDto } from './dto/update-film.dto';
@@ -26,11 +27,17 @@ import { UpdateFilmDto } from './dto/update-film.dto';
 @ApiTags('Films')
 @Controller('films')
 export class FilmsController {
-  constructor(private readonly filmsService: FilmsService) {}
+  constructor(
+    private readonly filmsService: FilmsService,
+  ) {}
 
   @Post()
-  @ApiCreatedResponse({ description: 'Film created successfully' })
-  @ApiBadRequestResponse({ description: 'Invalid film data' })
+  @ApiCreatedResponse({
+    description: 'Film created successfully',
+  })
+  @ApiBadRequestResponse({
+    description: 'Invalid film data',
+  })
   create(@Body() dto: CreateFilmDto) {
     return this.filmsService.create(dto);
   }
@@ -50,9 +57,14 @@ export class FilmsController {
 
   @Patch(':id')
   @ApiOkResponse({ description: 'Film updated' })
-  @ApiBadRequestResponse({ description: 'Invalid update data' })
+  @ApiBadRequestResponse({
+    description: 'Invalid update data',
+  })
   @ApiNotFoundResponse({ description: 'Film not found' })
-  update(@Param('id') id: string, @Body() dto: UpdateFilmDto) {
+  update(
+    @Param('id') id: string,
+    @Body() dto: UpdateFilmDto,
+  ) {
     return this.filmsService.update(id, dto);
   }
 
@@ -60,8 +72,10 @@ export class FilmsController {
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiNoContentResponse({ description: 'Film deleted' })
   @ApiNotFoundResponse({ description: 'Film not found' })
-  @ApiConflictResponse({ description: 'Film is used by a showing' })
-  remove(@Param('id') id: string) {
-    this.filmsService.remove(id);
+  @ApiConflictResponse({
+    description: 'Film is used by a showing',
+  })
+  async remove(@Param('id') id: string): Promise<void> {
+    await this.filmsService.remove(id);
   }
 }

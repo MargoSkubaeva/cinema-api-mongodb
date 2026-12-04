@@ -18,6 +18,7 @@ import {
   ApiOkResponse,
   ApiTags,
 } from '@nestjs/swagger';
+
 import { HallsService } from './halls.service';
 import { CreateHallDto } from './dto/create-hall.dto';
 
@@ -72,9 +73,7 @@ export class HallsController {
   @ApiConflictResponse({
     description: 'Hall is used by a showing',
   })
-  remove(@Param('id') id: string) {
-    this.hallsService.remove(id);
+  async remove(@Param('id') id: string): Promise<void> {
+    await this.hallsService.remove(id);
   }
 }
-
-

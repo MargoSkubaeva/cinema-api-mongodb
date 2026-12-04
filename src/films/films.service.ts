@@ -4,43 +4,39 @@ import {
   NotFoundException,
   ConflictException,
 } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
+import { InjectRepository } from '@nestjs/typeorm';
+import { Repository, QueryFailedError } from 'typeorm';
+import { isUUID } from 'class-validator';
+
+import { Film } from './entities/film.entity';
 import { CreateFilmDto } from './dto/create-film.dto';
 import { UpdateFilmDto } from './dto/update-film.dto';
 
-export interface Film {
-  id: string;
-  title: string;
-  durationMinutes: number;
-  releaseYear: number;
-}
-
 @Injectable()
 export class FilmsService {
-  private readonly films: Film[] = [];
+  constructor(
+    @InjectRepository(Film)
+    private readonly filmsRepository: Repository<Film>,
+  ) {}
 
-  private isReferenced: (id: string) => boolean = () => false;
+  async create(dto: CreateFilmDto): Promise<Film> {
+    const film = this.filmsRepository.create(dto);
 
-  setReferenceChecker(checker: (id: string) => boolean): void {
-    this.isReferenced = checker;
+    return this.filmsRepository.save(film);
   }
 
-  create(dto: CreateFilmDto): Film {
-    const film: Film = {
-      id: randomUUID(),
-      ...dto,
-    };
-
-    this.films.push(film);
-    return film;
+  async findAll(): Promise<Film[]> {
+    return this.filmsRepository.find();
   }
 
-  findAll(): Film[] {
-    return this.films;
-  }
+  async findOne(id: string): Promise<Film> {
+    if (!isUUID(id)) {
+      throw new NotFoundException(
+        `Film with ID ${id} not found`,
+      );
+    }
 
-  findOne(id: string): Film {
-    const film = this.films.find((film) => film.id === id);
+    const film = await this.filmsRepository.findOneBy({ id });
 
     if (!film) {
       throw new NotFoundException(
@@ -51,31 +47,39 @@ export class FilmsService {
     return film;
   }
 
-  update(id: string, dto: UpdateFilmDto): Film {
-    const film = this.findOne(id);
+  async update(
+    id: string,
+    dto: UpdateFilmDto,
+  ): Promise<Film> {
+    const film = await this.findOne(id);
 
-    Object.assign(film, dto);
+    this.filmsRepository.merge(film, dto);
 
-    return film;
+    return this.filmsRepository.save(film);
   }
 
-  remove(id: string): void {
-    const index = this.films.findIndex(
-      (film) => film.id === id,
-    );
+  async remove(id: string): Promise<void> {
+    await this.findOne(id);
 
-    if (index === -1) {
-      throw new NotFoundException(
-        `Film with ID ${id} not found`,
-      );
+    try {
+      const result = await this.filmsRepository.delete(id);
+
+      if (result.affected === 0) {
+        throw new NotFoundException(
+          `Film with ID ${id} not found`,
+        );
+      }
+    } catch (error) {
+      if (
+        error instanceof QueryFailedError &&
+        error.driverError?.code === '23503'
+      ) {
+        throw new ConflictException(
+          'Film is used by a showing',
+        );
+      }
+
+      throw error;
     }
-
-    if (this.isReferenced(id)) {
-      throw new ConflictException(
-        'Film is used by a showing',
-      );
-    }
-
-    this.films.splice(index, 1);
   }
 }
