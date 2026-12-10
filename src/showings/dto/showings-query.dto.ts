@@ -1,9 +1,8 @@
-
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
   IsOptional,
-  IsUUID,
+  IsMongoId,
   IsString,
   Matches,
   IsInt,
@@ -13,33 +12,34 @@ import {
 } from 'class-validator';
 
 export class ShowingsQueryDto {
-  @ApiPropertyOptional({ format: 'uuid' })
+  @ApiPropertyOptional({
+    example: '507f1f77bcf86cd799439011',
+    description: 'Filter by film ObjectId',
+  })
   @IsOptional()
-  @IsUUID()
+  @IsMongoId()
   filmId?: string;
 
   @ApiPropertyOptional({
-    example: '2026-12-20',
+    example: '2027-01-10',
     description: 'Date in YYYY-MM-DD format (UTC)',
   })
   @IsOptional()
   @IsString()
-  @Matches(/^\d{4}-\d{2}-\d{2}$/, {
-    message: 'date must be a valid YYYY-MM-DD date',
-  })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
   date?: string;
 
   @ApiPropertyOptional({
     default: 1,
     minimum: 1,
   })
+  @IsOptional()
   @Transform(({ value }) =>
-    typeof value === 'string' && /^\d+$/.test(value)
-      ? Number(value)
-      : value,
+    typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value,
   )
   @IsInt()
   @Min(1)
+  @Max(Number.MAX_SAFE_INTEGER)
   page: number = 1;
 
   @ApiPropertyOptional({
@@ -47,10 +47,9 @@ export class ShowingsQueryDto {
     minimum: 1,
     maximum: 100,
   })
+  @IsOptional()
   @Transform(({ value }) =>
-    typeof value === 'string' && /^\d+$/.test(value)
-      ? Number(value)
-      : value,
+    typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value,
   )
   @IsInt()
   @Min(1)
@@ -61,6 +60,7 @@ export class ShowingsQueryDto {
     enum: ['asc', 'desc'],
     default: 'asc',
   })
+  @IsOptional()
   @IsIn(['asc', 'desc'])
   sort: 'asc' | 'desc' = 'asc';
 }

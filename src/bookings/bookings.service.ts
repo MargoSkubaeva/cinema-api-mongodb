@@ -1,230 +1,186 @@
-
 import {
   BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import {
-  InjectDataSource,
-  InjectRepository,
-} from '@nestjs/typeorm';
-import {
-  DataSource,
-  Repository,
-  QueryFailedError,
-} from 'typeorm';
-import { isUUID } from 'class-validator';
 
+import { InjectModel } from '@nestjs/mongoose';
+import { Model, Types } from 'mongoose';
+
+import { Showing } from '../showings/schemas/showing.schema';
 import { ShowingsService } from '../showings/showings.service';
-import { HallsService } from '../halls/halls.service';
-import { Showing } from '../showings/entities/showing.entity';
-import { Booking } from './entities/booking.entity';
-import { BookingSeat } from './entities/booking-seat.entity';
-import {
-  CreateBookingDto,
-  SeatDto,
-} from './dto/create-booking.dto';
 
-export interface BookingResponse {
-  id: string;
-  showingId: string;
-  seats: SeatDto[];
-  totalPrice: number;
-}
+import { CreateBookingDto } from './dto/create-booking.dto';
+
+import {
+  BookingResponseDto,
+  ShowingSeatResponseDto,
+} from './dto/booking-response.dto';
+
+import { parseObjectId } from '../common/utils/object-id.util';
 
 @Injectable()
 export class BookingsService {
   constructor(
-    @InjectDataSource()
-    private readonly dataSource: DataSource,
-
-    @InjectRepository(Booking)
-    private readonly bookingsRepository: Repository<Booking>,
-
-    @InjectRepository(BookingSeat)
-    private readonly bookingSeatsRepository: Repository<BookingSeat>,
+    @InjectModel(Showing.name)
+    private readonly showingModel: Model<Showing>,
 
     private readonly showingsService: ShowingsService,
-    private readonly hallsService: HallsService,
   ) {}
 
   async create(
     showingId: string,
     dto: CreateBookingDto,
-  ): Promise<BookingResponse> {
-    if (!isUUID(showingId)) {
-      throw new NotFoundException(
-        `Showing with ID ${showingId} not found`,
-      );
-    }
+  ): Promise<BookingResponseDto> {
+    const objectId = parseObjectId(showingId, 'showingId');
 
-    try {
-      return await this.dataSource.transaction(
-        async (manager) => {
-          const showing = await manager.findOne(Showing, {
-            where: { id: showingId },
-            relations: {
-              hall: true,
-            },
-          });
+    const showing = await this.showingsService.findOne(showingId);
 
-          if (!showing) {
-            throw new NotFoundException(
-              `Showing with ID ${showingId} not found`,
-            );
-          }
+    // Validate that all requested seats exist.
+    const availableCoordinates = new Set(
+      showing.seats.map((seat) => `${seat.row}-${seat.seat}`),
+    );
 
-          const hall = showing.hall;
-          const requestedSeats = dto.seats;
+    for (const seat of dto.seats) {
+      const key = `${seat.row}-${seat.seat}`;
 
-          for (const seat of requestedSeats) {
-            if (
-              seat.row < 1 ||
-              seat.seat < 1 ||
-              seat.row > hall.rows ||
-              seat.seat > hall.seatsPerRow
-            ) {
-              throw new BadRequestException(
-                `Seat row ${seat.row}, seat ${seat.seat} does not exist`,
-              );
-            }
-          }
-
-          const totalPrice =
-            showing.price * requestedSeats.length;
-
-          const booking = manager.create(Booking, {
-            showingId,
-            totalPrice,
-          });
-
-          const savedBooking = await manager.save(
-            Booking,
-            booking,
-          );
-
-          const bookingSeats = requestedSeats.map((seat) =>
-            manager.create(BookingSeat, {
-              bookingId: savedBooking.id,
-              showingId,
-              row: seat.row,
-              seat: seat.seat,
-            }),
-          );
-
-          await manager.insert(BookingSeat, bookingSeats);
-
-          return {
-            id: savedBooking.id,
-            showingId: savedBooking.showingId,
-            seats: requestedSeats.map((seat) => ({
-              row: seat.row,
-              seat: seat.seat,
-            })),
-            totalPrice: savedBooking.totalPrice,
-          };
-        },
-      );
-    } catch (error) {
-      if (
-        error instanceof QueryFailedError &&
-        error.driverError?.code === '23505'
-      ) {
-        throw new ConflictException(
-          'One or more requested seats are already booked',
+      if (!availableCoordinates.has(key)) {
+        throw new BadRequestException(
+          `Seat ${seat.seat} in row ${seat.row} does not exist`,
         );
       }
-
-      throw error;
     }
+
+    const bookingId = new Types.ObjectId();
+
+    const totalPrice = showing.price * dto.seats.length;
+
+    const booking = {
+      _id: bookingId,
+      seats: dto.seats.map((seat) => ({
+        row: seat.row,
+        seat: seat.seat,
+      })),
+      totalPrice,
+      createdAt: new Date(),
+    };
+
+    // All requested seats must be free.
+    const filter = {
+      _id: objectId,
+
+      $and: dto.seats.map((seat) => ({
+        seats: {
+          $elemMatch: {
+            row: seat.row,
+            seat: seat.seat,
+            bookingId: null,
+          },
+        },
+      })),
+    };
+
+    // Update seats and add booking atomically.
+    const update = {
+      $set: {
+        'seats.$[target].bookingId': bookingId,
+      },
+
+      $push: {
+        bookings: booking,
+      },
+    };
+
+    const options = {
+      arrayFilters: [
+        {
+          $or: dto.seats.map((seat) => ({
+            'target.row': seat.row,
+            'target.seat': seat.seat,
+          })),
+        },
+      ],
+    };
+
+    const result = await this.showingModel
+      .updateOne(filter, update, options)
+      .exec();
+
+    if (result.matchedCount === 0) {
+      throw new ConflictException(
+        'One or more requested seats are already booked',
+      );
+    }
+
+    return new BookingResponseDto(booking, objectId);
   }
 
-  async findAll(): Promise<BookingResponse[]> {
-    const bookings = await this.bookingsRepository.find({
-      relations: {
-        seats: true,
-      },
-      order: {
-        createdAt: 'ASC',
-        id: 'ASC',
-      },
-    });
+  async findAll(): Promise<BookingResponseDto[]> {
+    const showings = await this.showingModel
+      .find({
+        'bookings.0': { $exists: true },
+      })
+      .select('_id bookings')
+      .exec();
 
-    return bookings.map((booking) =>
-      this.toResponse(booking),
-    );
-  }
-
-  async findByShowing(
-    showingId: string,
-  ): Promise<BookingResponse[]> {
-    await this.showingsService.findOne(showingId);
-
-    const bookings = await this.bookingsRepository.find({
-      where: { showingId },
-      relations: {
-        seats: true,
-      },
-      order: {
-        createdAt: 'ASC',
-        id: 'ASC',
-      },
-    });
-
-    return bookings.map((booking) =>
-      this.toResponse(booking),
-    );
-  }
-
-  async getShowingSeats(showingId: string) {
-    const showing =
-      await this.showingsService.findOne(showingId);
-
-    const hall = showing.hall;
-
-    const bookedSeats =
-      await this.bookingSeatsRepository.find({
-        where: { showingId },
-      });
-
-    const occupied = new Set(
-      bookedSeats.map(
-        (seat) => `${seat.row}-${seat.seat}`,
+    return showings.flatMap((showing) =>
+      showing.bookings.map(
+        (booking) => new BookingResponseDto(booking, showing._id),
       ),
     );
+  }
 
-    return this.hallsService.getSeats(hall).map((seat) => ({
-      ...seat,
-      isBooked: occupied.has(`${seat.row}-${seat.seat}`),
+  async findByShowing(showingId: string): Promise<BookingResponseDto[]> {
+    const showing = await this.showingsService.findOne(showingId);
+
+    return showing.bookings.map(
+      (booking) => new BookingResponseDto(booking, showing._id),
+    );
+  }
+
+  async getShowingSeats(showingId: string): Promise<ShowingSeatResponseDto[]> {
+    const showing = await this.showingsService.findOne(showingId);
+
+    return showing.seats.map((seat) => ({
+      row: seat.row,
+      seat: seat.seat,
+      isBooked: seat.bookingId != null,
     }));
   }
 
   async remove(id: string): Promise<void> {
-    if (!isUUID(id)) {
-      throw new NotFoundException(
-        `Booking with ID ${id} not found`,
-      );
+    const bookingId = parseObjectId(id, 'bookingId');
+
+    // Release seats and remove booking atomically.
+    const result = await this.showingModel
+      .updateOne(
+        {
+          'bookings._id': bookingId,
+        },
+        {
+          $set: {
+            'seats.$[target].bookingId': null,
+          },
+
+          $pull: {
+            bookings: {
+              _id: bookingId,
+            },
+          },
+        },
+        {
+          arrayFilters: [
+            {
+              'target.bookingId': bookingId,
+            },
+          ],
+        },
+      )
+      .exec();
+
+    if (result.matchedCount === 0) {
+      throw new NotFoundException(`Booking with ID ${id} not found`);
     }
-
-    const result = await this.bookingsRepository.delete(id);
-
-    if (!result.affected) {
-      throw new NotFoundException(
-        `Booking with ID ${id} not found`,
-      );
-    }
-  }
-
-  private toResponse(booking: Booking): BookingResponse {
-    return {
-      id: booking.id,
-      showingId: booking.showingId,
-      seats: booking.seats.map((seat) => ({
-        row: seat.row,
-        seat: seat.seat,
-      })),
-      totalPrice: booking.totalPrice,
-    };
   }
 }

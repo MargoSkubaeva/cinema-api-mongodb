@@ -1,21 +1,17 @@
 services:
-  postgres:
-    image: postgres:16
-    container_name: cinema-postgres
+  mongodb:
+    image: mongo:8.0
+    container_name: cinema-mongodb
     restart: unless-stopped
-    environment:
-      POSTGRES_USER: ${DB_USERNAME}
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
-      POSTGRES_DB: ${DB_DATABASE}
     ports:
-      - '127.0.0.1:${DB_PORT}:5432'
+      - '127.0.0.1:27017:27017'
     volumes:
-      - cinema_postgres_data:/var/lib/postgresql/data
+      - cinema_mongodb_data:/data/db
     healthcheck:
-      test: ['CMD-SHELL', 'pg_isready -U ${DB_USERNAME} -d ${DB_DATABASE}']
+      test: ['CMD', 'mongosh', '--quiet', '--eval', "db.adminCommand('ping')"]
       interval: 5s
       timeout: 5s
       retries: 10
 
 volumes:
-  cinema_postgres_data:
+  cinema_mongodb_data:

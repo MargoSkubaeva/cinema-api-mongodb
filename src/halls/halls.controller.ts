@@ -1,41 +1,42 @@
-
 import {
   Body,
   Controller,
   Delete,
   Get,
   HttpCode,
-  HttpStatus,
   Param,
   Post,
 } from '@nestjs/common';
+
 import {
-  ApiBadRequestResponse,
-  ApiConflictResponse,
-  ApiCreatedResponse,
-  ApiNoContentResponse,
-  ApiNotFoundResponse,
-  ApiOkResponse,
   ApiTags,
+  ApiOperation,
+  ApiParam,
+  ApiCreatedResponse,
+  ApiOkResponse,
+  ApiBadRequestResponse,
+  ApiNotFoundResponse,
+  ApiConflictResponse,
+  ApiNoContentResponse,
 } from '@nestjs/swagger';
 
 import { HallsService } from './halls.service';
 import { CreateHallDto } from './dto/create-hall.dto';
 
+import {
+  HallResponseDto,
+  HallWithSeatsResponseDto,
+} from './dto/hall-response.dto';
+
 @ApiTags('Halls')
 @Controller('halls')
 export class HallsController {
-  constructor(
-    private readonly hallsService: HallsService,
-  ) {}
+  constructor(private readonly hallsService: HallsService) {}
 
   @Post()
-  @ApiCreatedResponse({
-    description: 'Hall created successfully',
-  })
-  @ApiBadRequestResponse({
-    description: 'Invalid hall data',
-  })
+  @ApiOperation({ summary: 'Create a hall' })
+  @ApiCreatedResponse({ type: HallResponseDto })
+  @ApiBadRequestResponse({ description: 'Invalid hall data' })
   @ApiConflictResponse({
     description: 'Hall name already exists',
   })
@@ -44,32 +45,40 @@ export class HallsController {
   }
 
   @Get()
+  @ApiOperation({ summary: 'Get all halls' })
   @ApiOkResponse({
-    description: 'List of halls',
+    type: HallResponseDto,
+    isArray: true,
   })
   findAll() {
     return this.hallsService.findAll();
   }
 
   @Get(':id')
-  @ApiOkResponse({
-    description: 'Hall with seats',
+  @ApiOperation({ summary: 'Get a hall with its seats' })
+  @ApiParam({
+    name: 'id',
+    description: 'MongoDB ObjectId',
+    example: '507f1f77bcf86cd799439012',
   })
-  @ApiNotFoundResponse({
-    description: 'Hall not found',
-  })
+  @ApiOkResponse({ type: HallWithSeatsResponseDto })
+  @ApiBadRequestResponse({ description: 'Invalid ObjectId' })
+  @ApiNotFoundResponse({ description: 'Hall not found' })
   findOne(@Param('id') id: string) {
     return this.hallsService.findOneWithSeats(id);
   }
 
   @Delete(':id')
-  @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiNoContentResponse({
-    description: 'Hall deleted',
+  @HttpCode(204)
+  @ApiOperation({ summary: 'Delete a hall' })
+  @ApiParam({
+    name: 'id',
+    description: 'MongoDB ObjectId',
+    example: '507f1f77bcf86cd799439012',
   })
-  @ApiNotFoundResponse({
-    description: 'Hall not found',
-  })
+  @ApiNoContentResponse({ description: 'Hall deleted' })
+  @ApiBadRequestResponse({ description: 'Invalid ObjectId' })
+  @ApiNotFoundResponse({ description: 'Hall not found' })
   @ApiConflictResponse({
     description: 'Hall is used by a showing',
   })

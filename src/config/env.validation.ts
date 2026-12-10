@@ -1,15 +1,15 @@
-
 import { plainToInstance, Type } from 'class-transformer';
 import {
   IsInt,
-  IsNotEmpty,
   IsString,
-  Max,
+  IsNotEmpty,
+  Matches,
   Min,
+  Max,
   validateSync,
 } from 'class-validator';
 
-export class EnvironmentVariables {
+class EnvironmentVariables {
   @Type(() => Number)
   @IsInt()
   @Min(1)
@@ -18,32 +18,14 @@ export class EnvironmentVariables {
 
   @IsString()
   @IsNotEmpty()
-  DB_HOST!: string;
-
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  @Max(65535)
-  DB_PORT!: number;
-
-  @IsString()
-  @IsNotEmpty()
-  DB_USERNAME!: string;
-
-  @IsString()
-  @IsNotEmpty()
-  DB_PASSWORD!: string;
-
-  @IsString()
-  @IsNotEmpty()
-  DB_DATABASE!: string;
+  @Matches(/^mongodb(\+srv)?:\/\/\S+$/, {
+    message: 'MONGODB_URI must be a valid MongoDB connection string',
+  })
+  MONGODB_URI!: string;
 }
 
 export function validate(config: Record<string, unknown>) {
-  const validatedConfig = plainToInstance(
-    EnvironmentVariables,
-    config,
-  );
+  const validatedConfig = plainToInstance(EnvironmentVariables, config);
 
   const errors = validateSync(validatedConfig, {
     skipMissingProperties: false,

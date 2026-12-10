@@ -1,205 +1,190 @@
-
 import {
   BadRequestException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, QueryFailedError } from 'typeorm';
-import { isUUID } from 'class-validator';
 
+import { InjectModel } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
+
+import { Showing } from './schemas/showing.schema';
 import { FilmsService } from '../films/films.service';
 import { HallsService } from '../halls/halls.service';
-import { Showing } from './entities/showing.entity';
+
 import { CreateShowingDto } from './dto/create-showing.dto';
 import { ShowingsQueryDto } from './dto/showings-query.dto';
+
 import {
+  CreatedShowingResponseDto,
   ShowingResponseDto,
   PaginatedShowingsResponseDto,
 } from './dto/showings-response.dto';
 
+import { parseObjectId } from '../common/utils/object-id.util';
+
 @Injectable()
 export class ShowingsService {
   constructor(
-    @InjectRepository(Showing)
-    private readonly showingsRepository: Repository<Showing>,
+    @InjectModel(Showing.name)
+    private readonly showingModel: Model<Showing>,
+
     private readonly filmsService: FilmsService,
     private readonly hallsService: HallsService,
   ) {}
 
-  async create(dto: CreateShowingDto): Promise<Showing> {
+  async create(dto: CreateShowingDto): Promise<CreatedShowingResponseDto> {
+    const filmId = parseObjectId(dto.filmId, 'filmId');
+    const hallId = parseObjectId(dto.hallId, 'hallId');
+
     try {
       await this.filmsService.findOne(dto.filmId);
     } catch (error) {
       if (error instanceof NotFoundException) {
-        throw new BadRequestException(
-          `Film with ID ${dto.filmId} not found`,
-        );
+        throw new BadRequestException(`Film with ID ${dto.filmId} not found`);
       }
 
       throw error;
     }
 
-    try {
-      await this.hallsService.findOne(dto.hallId);
-    } catch (error) {
-      if (error instanceof NotFoundException) {
-        throw new BadRequestException(
-          `Hall with ID ${dto.hallId} not found`,
-        );
-      }
+    const hall = await this.hallsService
+      .findOne(dto.hallId)
+      .catch((error: unknown) => {
+        if (error instanceof NotFoundException) {
+          throw new BadRequestException(`Hall with ID ${dto.hallId} not found`);
+        }
 
-      throw error;
+        throw error;
+      });
+
+    const startsAt = new Date(dto.startsAt);
+
+    if (Number.isNaN(startsAt.getTime())) {
+      throw new BadRequestException('startsAt must be a valid ISO 8601 date');
     }
 
-    const startsAtTime = Date.parse(dto.startsAt);
-
-    if (
-      !Number.isFinite(startsAtTime) ||
-      startsAtTime <= Date.now()
-    ) {
-      throw new BadRequestException(
-        'startsAt must be a valid future date',
-      );
+    if (startsAt.getTime() <= Date.now()) {
+      throw new BadRequestException('startsAt must be in the future');
     }
 
-    const showing = this.showingsRepository.create({
-      filmId: dto.filmId,
-      hallId: dto.hallId,
-      startsAt: new Date(startsAtTime),
+    const seats = this.hallsService.getSeats(hall).map((seat) => ({
+      row: seat.row,
+      seat: seat.seat,
+      bookingId: null,
+    }));
+
+    const showing = await this.showingModel.create({
+      film: filmId,
+      hall: hallId,
+      startsAt,
       price: dto.price,
+      seats,
+      bookings: [],
     });
 
-    try {
-      return await this.showingsRepository.save(showing);
-    } catch (error) {
-      if (
-        error instanceof QueryFailedError &&
-        error.driverError?.code === '23503'
-      ) {
-        throw new BadRequestException(
-          'Referenced film or hall does not exist',
-        );
-      }
-
-      throw error;
-    }
+    return new CreatedShowingResponseDto(showing);
   }
 
   async findAll(
     query: ShowingsQueryDto,
   ): Promise<PaginatedShowingsResponseDto> {
-    const {
-      filmId,
-      date,
-      page = 1,
-      limit = 20,
-      sort = 'asc',
-    } = query;
+    const { filmId, date, page = 1, limit = 20, sort = 'asc' } = query;
 
-    const qb = this.showingsRepository
-      .createQueryBuilder('showing')
-      .innerJoinAndSelect('showing.film', 'film')
-      .innerJoinAndSelect('showing.hall', 'hall');
+    const filter: Record<string, unknown> = {};
 
-    if (filmId) {
-      qb.andWhere('showing.filmId = :filmId', {
-        filmId,
-      });
+    if (filmId !== undefined) {
+      filter.film = parseObjectId(filmId, 'filmId');
     }
 
     if (date !== undefined) {
-      const validFormat = /^\d{4}-\d{2}-\d{2}$/.test(date);
-      const parsedDate = Date.parse(date);
+      const startOfDay = new Date(`${date}T00:00:00.000Z`);
 
       if (
-        !validFormat ||
-        !Number.isFinite(parsedDate) ||
-        new Date(parsedDate).toISOString().slice(0, 10) !== date
+        !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+        Number.isNaN(startOfDay.getTime()) ||
+        startOfDay.toISOString().slice(0, 10) !== date
       ) {
         throw new BadRequestException(
-          'date must be a valid YYYY-MM-DD date',
+          'date must be a valid date in YYYY-MM-DD format',
         );
       }
 
-      const startOfDay = new Date(parsedDate);
+      const endOfDay = new Date(startOfDay.getTime() + 24 * 60 * 60 * 1000);
 
-      const endOfDay = new Date(
-        startOfDay.getTime() + 24 * 60 * 60 * 1000,
-      );
-
-      qb.andWhere(
-        'showing.startsAt >= :startOfDay AND showing.startsAt < :endOfDay',
-        {
-          startOfDay,
-          endOfDay,
-        },
-      );
+      filter.startsAt = {
+        $gte: startOfDay,
+        $lt: endOfDay,
+      };
     }
 
-    qb.orderBy(
-      'showing.startsAt',
-      sort === 'desc' ? 'DESC' : 'ASC',
-    );
+    const skip = (page - 1) * limit;
 
-    qb.addOrderBy('showing.id', 'ASC');
+    if (!Number.isSafeInteger(skip)) {
+      throw new BadRequestException('Pagination offset is too large');
+    }
 
-    qb.skip((page - 1) * limit);
-    qb.take(limit);
+    const sortOrder = sort === 'desc' ? -1 : 1;
 
-    const [showings, total] = await qb.getManyAndCount();
+    const [showings, total] = await Promise.all([
+      this.showingModel
+        .find(filter)
+        .select('-seats -bookings')
+        .sort({
+          startsAt: sortOrder,
+          _id: 1,
+        })
+        .skip(skip)
+        .limit(limit)
+        .populate<{
+          film: { title: string } | null;
+          hall: { name: string } | null;
+        }>([
+          { path: 'film', select: 'title' },
+          { path: 'hall', select: 'name' },
+        ])
+        .exec(),
+
+      this.showingModel.countDocuments(filter).exec(),
+    ]);
 
     return {
-      items: showings.map((showing) =>
-        this.toResponse(showing),
-      ),
+      items: showings.map((showing) => new ShowingResponseDto(showing)),
       total,
       page,
       limit,
     };
   }
 
-  async findOne(id: string): Promise<Showing> {
-    if (!isUUID(id)) {
-      throw new NotFoundException(
-        `Showing with ID ${id} not found`,
-      );
-    }
+  async findOne(id: string) {
+    const objectId = parseObjectId(id);
 
-    const showing = await this.showingsRepository.findOne({
-      where: { id },
-      relations: {
-        film: true,
-        hall: true,
-      },
-    });
+    const showing = await this.showingModel.findById(objectId).exec();
 
     if (!showing) {
-      throw new NotFoundException(
-        `Showing with ID ${id} not found`,
-      );
+      throw new NotFoundException(`Showing with ID ${id} not found`);
     }
 
     return showing;
   }
 
-  async findOneWithDetails(
-    id: string,
-  ): Promise<ShowingResponseDto> {
-    const showing = await this.findOne(id);
+  async findOneWithDetails(id: string): Promise<ShowingResponseDto> {
+    const objectId = parseObjectId(id);
 
-    return this.toResponse(showing);
-  }
+    const showing = await this.showingModel
+      .findById(objectId)
+      .select('-seats -bookings')
+      .populate<{
+        film: { title: string } | null;
+        hall: { name: string } | null;
+      }>([
+        { path: 'film', select: 'title' },
+        { path: 'hall', select: 'name' },
+      ])
+      .exec();
 
-  private toResponse(
-    showing: Showing,
-  ): ShowingResponseDto {
-    return {
-      id: showing.id,
-      film: showing.film.title,
-      hall: showing.hall.name,
-      startsAt: showing.startsAt.toISOString(),
-      price: showing.price,
-    };
+    if (!showing) {
+      throw new NotFoundException(`Showing with ID ${id} not found`);
+    }
+
+    return new ShowingResponseDto(showing);
   }
 }

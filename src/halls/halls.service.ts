@@ -1,66 +1,84 @@
-
 import {
   ConflictException,
   Injectable,
   NotFoundException,
+  OnModuleInit,
 } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { Repository, QueryFailedError } from 'typeorm';
-import { isUUID } from 'class-validator';
 
-import { Hall } from './entities/hall.entity';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
+
+import { Hall } from './schemas/hall.schema';
+import { Showing } from '../showings/schemas/showing.schema';
 import { CreateHallDto } from './dto/create-hall.dto';
 
+import {
+  HallResponseDto,
+  HallSeatResponseDto,
+  HallWithSeatsResponseDto,
+} from './dto/hall-response.dto';
+
+import { parseObjectId } from '../common/utils/object-id.util';
+
 @Injectable()
-export class HallsService {
+export class HallsService implements OnModuleInit {
   constructor(
-    @InjectRepository(Hall)
-    private readonly hallsRepository: Repository<Hall>,
+    @InjectModel(Hall.name)
+    private readonly hallModel: Model<Hall>,
+
+    @InjectModel(Showing.name)
+    private readonly showingModel: Model<Showing>,
   ) {}
 
-  async create(dto: CreateHallDto): Promise<Hall> {
-    const hall = this.hallsRepository.create(dto);
+  async onModuleInit(): Promise<void> {
+    await this.hallModel.init();
+  }
 
+  async create(dto: CreateHallDto): Promise<HallResponseDto> {
     try {
-      return await this.hallsRepository.save(hall);
-    } catch (error) {
+      const hall = await this.hallModel.create(dto);
+
+      return new HallResponseDto(hall);
+    } catch (error: unknown) {
       if (
-        error instanceof QueryFailedError &&
-        error.driverError?.code === '23505'
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === 11000
       ) {
-        throw new ConflictException(
-          'Hall with this name already exists',
-        );
+        throw new ConflictException('Hall with this name already exists');
       }
 
       throw error;
     }
   }
 
-  async findAll(): Promise<Hall[]> {
-    return this.hallsRepository.find();
+  async findAll(): Promise<HallResponseDto[]> {
+    const halls = await this.hallModel.find().exec();
+
+    return halls.map((hall) => new HallResponseDto(hall));
   }
 
-  async findOne(id: string): Promise<Hall> {
-    if (!isUUID(id)) {
-      throw new NotFoundException(
-        `Hall with ID ${id} not found`,
-      );
-    }
+  private async findDocument(id: string) {
+    const objectId = parseObjectId(id);
 
-    const hall = await this.hallsRepository.findOneBy({ id });
+    const hall = await this.hallModel.findById(objectId).exec();
 
     if (!hall) {
-      throw new NotFoundException(
-        `Hall with ID ${id} not found`,
-      );
+      throw new NotFoundException(`Hall with ID ${id} not found`);
     }
 
     return hall;
   }
 
-  getSeats(hall: Hall): { row: number; seat: number }[] {
-    const seats: { row: number; seat: number }[] = [];
+  async findOne(id: string): Promise<HallResponseDto> {
+    const hall = await this.findDocument(id);
+
+    return new HallResponseDto(hall);
+  }
+
+  getSeats(hall: Pick<Hall, 'rows' | 'seatsPerRow'>): HallSeatResponseDto[] {
+    const seats: HallSeatResponseDto[] = [];
 
     for (let row = 1; row <= hall.rows; row++) {
       for (let seat = 1; seat <= hall.seatsPerRow; seat++) {
@@ -71,37 +89,29 @@ export class HallsService {
     return seats;
   }
 
-  async findOneWithSeats(id: string) {
-    const hall = await this.findOne(id);
+  async findOneWithSeats(id: string): Promise<HallWithSeatsResponseDto> {
+    const hall = await this.findDocument(id);
 
-    return {
-      ...hall,
-      seats: this.getSeats(hall),
-    };
+    return new HallWithSeatsResponseDto(hall, this.getSeats(hall));
   }
 
   async remove(id: string): Promise<void> {
+    const objectId = parseObjectId(id);
+
     await this.findOne(id);
 
-    try {
-      const result = await this.hallsRepository.delete(id);
+    const referenced = await this.showingModel.exists({
+      hall: objectId,
+    });
 
-      if (result.affected === 0) {
-        throw new NotFoundException(
-          `Hall with ID ${id} not found`,
-        );
-      }
-    } catch (error) {
-      if (
-        error instanceof QueryFailedError &&
-        error.driverError?.code === '23503'
-      ) {
-        throw new ConflictException(
-          'Hall is used by a showing',
-        );
-      }
+    if (referenced) {
+      throw new ConflictException('Hall is used by a showing');
+    }
 
-      throw error;
+    const result = await this.hallModel.deleteOne({ _id: objectId }).exec();
+
+    if (result.deletedCount === 0) {
+      throw new NotFoundException(`Hall with ID ${id} not found`);
     }
   }
 }

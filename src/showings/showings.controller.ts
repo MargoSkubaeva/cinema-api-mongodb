@@ -1,25 +1,21 @@
+import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 
 import {
-  Body,
-  Controller,
-  Get,
-  Param,
-  Post,
-  Query,
-} from '@nestjs/common';
-import {
-  ApiBadRequestResponse,
-  ApiCreatedResponse,
-  ApiNotFoundResponse,
-  ApiOkResponse,
-  ApiQuery,
   ApiTags,
+  ApiOperation,
+  ApiParam,
+  ApiCreatedResponse,
+  ApiOkResponse,
+  ApiBadRequestResponse,
+  ApiNotFoundResponse,
 } from '@nestjs/swagger';
 
 import { ShowingsService } from './showings.service';
 import { CreateShowingDto } from './dto/create-showing.dto';
 import { ShowingsQueryDto } from './dto/showings-query.dto';
+
 import {
+  CreatedShowingResponseDto,
   ShowingResponseDto,
   PaginatedShowingsResponseDto,
 } from './dto/showings-response.dto';
@@ -27,62 +23,25 @@ import {
 @ApiTags('Showings')
 @Controller('showings')
 export class ShowingsController {
-  constructor(
-    private readonly showingsService: ShowingsService,
-  ) {}
+  constructor(private readonly showingsService: ShowingsService) {}
 
   @Post()
+  @ApiOperation({ summary: 'Create a showing' })
   @ApiCreatedResponse({
-    description: 'Showing created',
+    type: CreatedShowingResponseDto,
   })
   @ApiBadRequestResponse({
-    description: 'Invalid showing data',
+    description: 'Invalid data, ObjectId, date or missing film/hall',
   })
   create(@Body() dto: CreateShowingDto) {
     return this.showingsService.create(dto);
   }
 
   @Get()
-  @ApiQuery({
-    name: 'filmId',
-    required: false,
-    type: String,
-  })
-  @ApiQuery({
-    name: 'date',
-    required: false,
-    example: '2026-12-20',
-    description: 'Date in YYYY-MM-DD format (UTC)',
-  })
-  @ApiQuery({
-    name: 'page',
-    required: false,
-    schema: {
-      type: 'integer',
-      default: 1,
-      minimum: 1,
-    },
-  })
-  @ApiQuery({
-    name: 'limit',
-    required: false,
-    schema: {
-      type: 'integer',
-      default: 20,
-      minimum: 1,
-      maximum: 100,
-    },
-  })
-  @ApiQuery({
-    name: 'sort',
-    required: false,
-    enum: ['asc', 'desc'],
-    schema: {
-      default: 'asc',
-    },
+  @ApiOperation({
+    summary: 'Get paginated showings',
   })
   @ApiOkResponse({
-    description: 'Paginated list of showings',
     type: PaginatedShowingsResponseDto,
   })
   @ApiBadRequestResponse({
@@ -93,9 +52,19 @@ export class ShowingsController {
   }
 
   @Get(':id')
+  @ApiOperation({
+    summary: 'Get a showing by ID',
+  })
+  @ApiParam({
+    name: 'id',
+    description: 'MongoDB ObjectId',
+    example: '507f1f77bcf86cd799439013',
+  })
   @ApiOkResponse({
-    description: 'Showing details',
     type: ShowingResponseDto,
+  })
+  @ApiBadRequestResponse({
+    description: 'Invalid ObjectId',
   })
   @ApiNotFoundResponse({
     description: 'Showing not found',

@@ -1,18 +1,22 @@
-
 import { Module } from '@nestjs/common';
-import { TypeOrmModule } from '@nestjs/typeorm';
+import { MongooseModule } from '@nestjs/mongoose';
+
 import { BookingsController } from './bookings.controller';
 import { BookingsService } from './bookings.service';
+
 import { ShowingsModule } from '../showings/showings.module';
-import { HallsModule } from '../halls/halls.module';
-import { Booking } from './entities/booking.entity';
-import { BookingSeat } from './entities/booking-seat.entity';
+
+import { Showing, ShowingSchema } from '../showings/schemas/showing.schema';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Booking, BookingSeat]),
+    MongooseModule.forFeature([
+      {
+        name: Showing.name,
+        schema: ShowingSchema,
+      },
+    ]),
     ShowingsModule,
-    HallsModule,
   ],
   controllers: [BookingsController],
   providers: [BookingsService],

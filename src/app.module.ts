@@ -1,13 +1,12 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
-import { TypeOrmModule } from '@nestjs/typeorm';
+import { MongooseModule } from '@nestjs/mongoose';
 
+import { validate } from './config/env.validation';
 import { FilmsModule } from './films/films.module';
 import { HallsModule } from './halls/halls.module';
 import { ShowingsModule } from './showings/showings.module';
 import { BookingsModule } from './bookings/bookings.module';
-
-import { validate } from './config/env.validation';
 
 @Module({
   imports: [
@@ -16,21 +15,10 @@ import { validate } from './config/env.validation';
       validate,
     }),
 
-    TypeOrmModule.forRootAsync({
-      imports: [ConfigModule],
+    MongooseModule.forRootAsync({
       inject: [ConfigService],
       useFactory: (configService: ConfigService) => ({
-        type: 'postgres',
-        host: configService.getOrThrow<string>('DB_HOST'),
-        port: configService.getOrThrow<number>('DB_PORT'),
-        username: configService.getOrThrow<string>('DB_USERNAME'),
-        password: configService.getOrThrow<string>('DB_PASSWORD'),
-        database: configService.getOrThrow<string>('DB_DATABASE'),
-
-        autoLoadEntities: true,
-        synchronize: false,
-        uuidExtension: 'pgcrypto',
-        installExtensions: false,
+        uri: configService.getOrThrow<string>('MONGODB_URI'),
       }),
     }),
 

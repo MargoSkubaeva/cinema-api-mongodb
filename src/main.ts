@@ -1,8 +1,8 @@
-
 import { NestFactory } from '@nestjs/core';
 import { ValidationPipe } from '@nestjs/common';
-import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+
 import { AppModule } from './app.module';
 import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 
@@ -22,9 +22,9 @@ async function bootstrap() {
   const config = new DocumentBuilder()
     .setTitle('Cinema API')
     .setDescription(
-      'Cinema booking API with PostgreSQL, TypeORM and transactions',
+      'Cinema booking API with MongoDB, Mongoose and atomic seat booking',
     )
-    .setVersion('2.0')
+    .setVersion('3.0')
     .build();
 
   const document = SwaggerModule.createDocument(app, config);

@@ -1,4 +1,3 @@
-
 import {
   ArgumentsHost,
   Catch,
@@ -11,9 +10,7 @@ import type { Request, Response } from 'express';
 
 @Catch()
 export class HttpExceptionFilter implements ExceptionFilter {
-  private readonly logger = new Logger(
-    HttpExceptionFilter.name,
-  );
+  private readonly logger = new Logger(HttpExceptionFilter.name);
 
   catch(exception: unknown, host: ArgumentsHost): void {
     const context = host.switchToHttp();
@@ -25,8 +22,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
         ? exception.getStatus()
         : HttpStatus.INTERNAL_SERVER_ERROR;
 
-    let message: string | string[] =
-      'Internal server error';
+    let message: string | string[] = 'Internal server error';
 
     if (exception instanceof HttpException) {
       const exceptionResponse = exception.getResponse();
@@ -38,15 +34,12 @@ export class HttpExceptionFilter implements ExceptionFilter {
           message?: string | string[];
         };
 
-        message =
-          errorResponse.message ?? exception.message;
+        message = errorResponse.message ?? exception.message;
       }
     } else {
       this.logger.error(
         'Unhandled exception',
-        exception instanceof Error
-          ? exception.stack
-          : String(exception),
+        exception instanceof Error ? exception.stack : String(exception),
       );
     }
 
